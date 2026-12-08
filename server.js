@@ -7,7 +7,7 @@ const { WebSocketServer } = require('ws');
 const PORT = process.env.PORT || 8080;
 const AUTH_SECRET = process.env.AUTH_SECRET || '';
 const MAX_PLAYERS = 10;
-const TICK_MS = 66;                       // ~15 envois par seconde
+const TICK_MS = 33;                        // ~30 envois par seconde
 const MAX_MSG_PER_SEC = 40;
 // Salle de classe (mêmes valeurs que le client)
 const ROOM = { x: 40, y: 40, w: 720, h: 420 }, SIZE = 24;
