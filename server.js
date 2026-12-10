@@ -9,8 +9,8 @@ const AUTH_SECRET = process.env.AUTH_SECRET || '';
 const MAX_PLAYERS = 10;
 const TICK_MS = 33;                        // ~30 envois par seconde
 const MAX_MSG_PER_SEC = 40;
-// Salle de classe (mêmes valeurs que le client)
-const ROOM = { x: 40, y: 40, w: 720, h: 420 }, SIZE = 24;
+const { walkable, SPAWN } = require('./mask.js');   // zones marchables de la salle de classe
+const MAX_JUMP = 120;                               // déplacement maximal accepté par message (anti-téléportation)
 
 // Jeton du compte Sovereign : "expiration.signature" (HMAC-SHA256 de "pseudo|expiration")
 function verifyToken(pseudo, token) {
@@ -28,7 +28,6 @@ const server = http.createServer((req, res) => { res.writeHead(200, { 'Content-T
 const wss = new WebSocketServer({ server, maxPayload: 2048 });
 
 function send(ws, o) { if (ws.readyState === 1) ws.send(JSON.stringify(o)); }
-const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 wss.on('connection', (ws) => {
   let me = null;
@@ -44,9 +43,9 @@ wss.on('connection', (ws) => {
       if (!old && players.size >= MAX_PLAYERS) { send(ws, { t: 'full' }); ws.close(4003, 'full'); return; }
       clearTimeout(timer);
       if (old && old.ws !== ws) { send(old.ws, { t: 'replaced' }); try { old.ws.close(4002, 'replaced'); } catch (e) {} }
-      me = { key, pseudo: m.pseudo, ws, x: old ? old.x : 400, y: old ? old.y : 120, n: 0, t0: Date.now() };
+      me = { key, pseudo: m.pseudo, ws, x: old ? old.x : SPAWN.x, y: old ? old.y : SPAWN.y, n: 0, t0: Date.now() };
       players.set(key, me);
-      send(ws, { t: 'auth_ok', pseudo: me.pseudo });
+      send(ws, { t: 'auth_ok', pseudo: me.pseudo, x: me.x, y: me.y });
       return;
     }
     // anti-spam
@@ -54,8 +53,8 @@ wss.on('connection', (ws) => {
     if (now - me.t0 > 1000) { me.t0 = now; me.n = 0; }
     if (++me.n > MAX_MSG_PER_SEC) return;
     if (m.t === 'move' && Number.isFinite(m.x) && Number.isFinite(m.y)) {
-      me.x = clamp(m.x, ROOM.x, ROOM.x + ROOM.w - SIZE);
-      me.y = clamp(m.y, ROOM.y, ROOM.y + ROOM.h - SIZE);
+      // refus si la case n'est pas marchable ou si le saut est trop grand
+      if (walkable(m.x, m.y) && Math.hypot(m.x - me.x, m.y - me.y) <= MAX_JUMP) { me.x = m.x; me.y = m.y; }
     }
   });
   ws.on('close', () => {
