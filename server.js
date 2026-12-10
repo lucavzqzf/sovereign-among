@@ -14,6 +14,7 @@ const MAX_IMPOSTORS = 3;
 const TICK_MS = 33;                        // ~30 envois par seconde
 const MAX_MSG_PER_SEC = 40;
 const { walkable, SPAWN } = require('./mask.js');   // zones marchables de la salle de classe
+const MAPM = require('./mapmask.js');                 // zones marchables de la carte du CFPT (pendant la partie)
 const MAX_JUMP = 120;                               // déplacement maximal accepté par message (anti-téléportation)
 const COLORS = 10;                                  // nombre de couleurs (0 à 9), une couleur = un joueur de la partie
 const COMPUTER = { x: 850, y: 150 };                // ordinateur de la salle (choix de la couleur)
@@ -54,6 +55,16 @@ function spawnFor(index) {
   return walkable(x, y) ? { x, y } : { x: SPAWN.x, y: SPAWN.y };
 }
 
+const MAP_OFFSETS = [[0,0],[44,0],[-44,0],[0,40],[0,-40],[44,40],[-44,40],[44,-40],[-44,-40],[88,0],[-88,0]];
+function mapSpawn(i) {
+  for (let k = 0; k < MAP_OFFSETS.length; k++) {
+    const o = MAP_OFFSETS[(i + k) % MAP_OFFSETS.length], x = MAPM.SPAWN.x + o[0], y = MAPM.SPAWN.y + o[1];
+    if (MAPM.walkable(x, y)) return { x, y };
+  }
+  return { x: MAPM.SPAWN.x, y: MAPM.SPAWN.y };
+}
+const canWalk = (r, x, y) => (r.state === 'playing' ? MAPM.walkable(x, y) : walkable(x, y));
+
 function joinRoom(p, r) {
   const s = spawnFor(r.players.size);
   p.room = r; p.x = s.x; p.y = s.y; p.color = null; p.role = null;
@@ -77,7 +88,9 @@ function startGame(r) {
   while (chosen.size < n) chosen.add(keys[crypto.randomInt(keys.length)]);
   const names = keys.filter(k => chosen.has(k)).map(k => r.players.get(k).pseudo);
   r.state = 'playing';
+  let i = 0;
   for (const [k, p] of r.players) {
+    const sp = mapSpawn(i++); p.x = sp.x; p.y = sp.y; send(p.ws, { t: 'pos', x: p.x, y: p.y });
     p.role = chosen.has(k) ? 'impostor' : 'crew';
     send(p.ws, { t: 'role', role: p.role, mates: p.role === 'impostor' ? names : [] });
   }
@@ -131,7 +144,7 @@ wss.on('connection', (ws) => {
     // ----- dans une partie -----
     if (m.t === 'move' && Number.isFinite(m.x) && Number.isFinite(m.y)) {
       // refus si la case n'est pas marchable ou si le saut est trop grand
-      if (walkable(m.x, m.y) && Math.hypot(m.x - me.x, m.y - me.y) <= MAX_JUMP) { me.x = m.x; me.y = m.y; }
+      if (canWalk(r, m.x, m.y) && Math.hypot(m.x - me.x, m.y - me.y) <= MAX_JUMP) { me.x = m.x; me.y = m.y; }
     } else if (m.t === 'color' && Number.isInteger(m.c) && m.c >= 0 && m.c < COLORS) {
       // choix de couleur : près de l'ordinateur, couleur libre dans cette partie
       if (Math.hypot(me.x - COMPUTER.x, me.y - COMPUTER.y) > COMPUTER_REACH) { send(ws, { t: 'color_fail', error: 'far' }); return; }
@@ -145,7 +158,11 @@ wss.on('connection', (ws) => {
       startGame(r);
     } else if (m.t === 'end' && r.hostKey === me.key && r.state === 'playing') {
       r.state = 'lobby';
-      for (const p of r.players.values()) { p.role = null; send(p.ws, { t: 'role', role: null, mates: [] }); }
+      let i = 0;
+      for (const p of r.players.values()) {
+        const sp = spawnFor(i++); p.x = sp.x; p.y = sp.y; send(p.ws, { t: 'pos', x: p.x, y: p.y });
+        p.role = null; send(p.ws, { t: 'role', role: null, mates: [] });
+      }
     } else if (m.t === 'leave') {
       leaveRoom(me);
       send(ws, { t: 'left' });
