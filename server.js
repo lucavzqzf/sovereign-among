@@ -11,6 +11,9 @@ const TICK_MS = 33;                        // ~30 envois par seconde
 const MAX_MSG_PER_SEC = 40;
 const { walkable, SPAWN } = require('./mask.js');   // zones marchables de la salle de classe
 const MAX_JUMP = 120;                               // déplacement maximal accepté par message (anti-téléportation)
+const COLORS = 10;                                  // nombre de couleurs (0 à 9), une couleur = un joueur
+const COMPUTER = { x: 850, y: 150 };                // ordinateur de la salle (choix de la couleur)
+const COMPUTER_REACH = 130;                         // distance maximale pour l'utiliser
 
 // Jeton du compte Sovereign : "expiration.signature" (HMAC-SHA256 de "pseudo|expiration")
 function verifyToken(pseudo, token) {
@@ -43,9 +46,9 @@ wss.on('connection', (ws) => {
       if (!old && players.size >= MAX_PLAYERS) { send(ws, { t: 'full' }); ws.close(4003, 'full'); return; }
       clearTimeout(timer);
       if (old && old.ws !== ws) { send(old.ws, { t: 'replaced' }); try { old.ws.close(4002, 'replaced'); } catch (e) {} }
-      me = { key, pseudo: m.pseudo, ws, x: old ? old.x : SPAWN.x, y: old ? old.y : SPAWN.y, n: 0, t0: Date.now() };
+      me = { key, pseudo: m.pseudo, ws, x: old ? old.x : SPAWN.x, y: old ? old.y : SPAWN.y, color: old ? old.color : null, n: 0, t0: Date.now() };
       players.set(key, me);
-      send(ws, { t: 'auth_ok', pseudo: me.pseudo, x: me.x, y: me.y });
+      send(ws, { t: 'auth_ok', pseudo: me.pseudo, x: me.x, y: me.y, color: me.color });
       return;
     }
     // anti-spam
@@ -55,6 +58,12 @@ wss.on('connection', (ws) => {
     if (m.t === 'move' && Number.isFinite(m.x) && Number.isFinite(m.y)) {
       // refus si la case n'est pas marchable ou si le saut est trop grand
       if (walkable(m.x, m.y) && Math.hypot(m.x - me.x, m.y - me.y) <= MAX_JUMP) { me.x = m.x; me.y = m.y; }
+    } else if (m.t === 'color' && Number.isInteger(m.c) && m.c >= 0 && m.c < COLORS) {
+      // choix de couleur : il faut être près de l'ordinateur, et la couleur doit être libre
+      if (Math.hypot(me.x - COMPUTER.x, me.y - COMPUTER.y) > COMPUTER_REACH) { send(ws, { t: 'color_fail', error: 'far' }); return; }
+      for (const p of players.values()) if (p !== me && p.color === m.c) { send(ws, { t: 'color_fail', error: 'taken' }); return; }
+      me.color = m.c;
+      send(ws, { t: 'color_ok', c: m.c });
     }
   });
   ws.on('close', () => {
@@ -66,7 +75,7 @@ wss.on('connection', (ws) => {
 
 setInterval(() => {
   if (!players.size) return;
-  const list = [...players.values()].map(p => ({ p: p.pseudo, x: Math.round(p.x), y: Math.round(p.y) }));
+  const list = [...players.values()].map(p => ({ p: p.pseudo, x: Math.round(p.x), y: Math.round(p.y), c: p.color }));
   const msg = JSON.stringify({ t: 'state', players: list });
   for (const p of players.values()) if (p.ws.readyState === 1) p.ws.send(msg);
 }, TICK_MS);
